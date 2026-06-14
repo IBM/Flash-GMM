@@ -1,6 +1,6 @@
 # Flash-GMM
 
-A memory-efficient, IO-aware Triton GPU kernel for the Gaussian Mixture Model (GMM) E-step at arbitrary scale.
+A memory-efficient, IO-aware Triton GPU kernel for the Gaussian Mixture Model (GMM) E-step at arbitrary scale ([Bloch et al. 2026](https://arxiv.org/abs/2606.10896)).
 
 ## Overview
 
