@@ -125,6 +125,34 @@ For NVIDIA H100 on the paper benchmark workloads (K=1024, D=96–128), we ship k
 
 For shapes far from the paper benchmarks, or non-H100 GPUs, use `flash_gmm.py`.
 
+## scikit-learn API
+
+[`flash_gmm_sklearn.py`](flash_gmm_sklearn.py) wraps the kernels in
+`FlashGaussianMixture`, a drop-in replacement for
+`sklearn.mixture.GaussianMixture`. The full EM loop (E-step via the Triton
+kernels, M-step in Torch) runs on the GPU; data is moved to the device once and
+results come back as NumPy arrays — so integrating into an existing sklearn
+workflow is a one-line change:
+
+```python
+# before
+from sklearn.mixture import GaussianMixture
+gm = GaussianMixture(n_components=8, covariance_type="diag").fit(X)
+
+# after
+from flash_gmm_sklearn import FlashGaussianMixture as GaussianMixture
+gm = GaussianMixture(n_components=8, covariance_type="diag").fit(X)
+
+labels = gm.predict(X)          # same attributes/methods as sklearn:
+probs  = gm.predict_proba(X)    # weights_, means_, covariances_,
+ll     = gm.score(X)            # precisions_cholesky_, n_iter_, bic(), aic(), sample()...
+```
+
+`covariance_type` maps to the matching kernel — `"spherical"` →
+`flash_gmm_estep`, `"diag"` → `flash_gmm_estep_diag`, `"full"` →
+`flash_gmm_estep_full`. (`"tied"` is not supported.) Requires `scikit-learn`
+in addition to `torch`/`triton`; a CUDA GPU is required.
+
 ## Authors
 
 - Gal Bloch (gal.bloch@ibm.com)
