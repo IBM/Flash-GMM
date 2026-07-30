@@ -18,6 +18,11 @@ H100 wins relative to baseline:
 
 Entry point (DO NOT RENAME):
     flash_gmm_estep(X, mu, log_sigma_sq, log_pi) -> (logZ, Nk, mu_acc, sig_acc)
+
+sig_acc measures the spread about the mu passed in, so the M-step subtracts the
+shift in the mean to obtain the variance about the updated means:
+    sigma_k^2 = (sig_acc[k] - Nk[k] * ||mu_k - mu_in[k]||^2) / (D * Nk[k])
+flash_gmm_mstep() applies this.
 """
 
 from __future__ import annotations
@@ -326,3 +331,24 @@ def flash_gmm_estep(
     logZ = logZ2 * (1.0 / _LOG2_E)
 
     return logZ, Nk, mu_acc, sig_acc
+
+
+def flash_gmm_mstep(Nk, mu_acc, sig_acc, mu_in, D, eps=1e-10, var_floor=1e-6):
+    """
+    M-step from the E-step's sufficient statistics.
+
+    mu_in is the mu that was passed to flash_gmm_estep. sig_acc is the spread
+    about it, so the mean shift is subtracted to get the variance about the
+    updated means:
+        sum_i r_ik ||x_i - mu_new||^2 = sig_acc - Nk ||mu_new - mu_in||^2
+
+    Returns (mu, log_sigma_sq, log_pi).
+    """
+    Nk_safe = Nk.clamp(min=eps)
+    log_pi  = torch.log(Nk / Nk.sum())
+    mu_new  = mu_acc / Nk_safe[:, None]
+
+    shift = ((mu_new - mu_in) ** 2).sum(1)
+    var = ((sig_acc - Nk_safe * shift) / (D * Nk_safe)).clamp(min=var_floor)
+
+    return mu_new, torch.log(var), log_pi

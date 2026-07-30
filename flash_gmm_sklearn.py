@@ -243,8 +243,14 @@ class FlashGaussianMixture(DensityMixin, BaseEstimator):
             X_t, params["mu"], params["prec_chol"], params["log_pi"]
         )
 
-    def _mstep(self, X_t, Nk, mu_acc, sig_stat):
-        """GPU M-step: update self._weights_t/_means_t/_covariances_t in place."""
+    def _mstep(self, X_t, Nk, mu_acc, sig_stat, mu_in):
+        """GPU M-step: update self._weights_t/_means_t/_covariances_t in place.
+
+        mu_in is the mu passed to the E-step. sig_stat measures the spread about
+        it, so the shift in the mean is subtracted to obtain the variance about
+        the updated means:
+            Σ r ||x - mu_new||^2 = sig_stat - Nk ||mu_new - mu_in||^2
+        """
         N, D = X_t.shape
         Nk_safe = Nk.clamp_min(1e-10)
         self._weights_t = Nk / N
@@ -252,12 +258,14 @@ class FlashGaussianMixture(DensityMixin, BaseEstimator):
         self._means_t = means
 
         if self.covariance_type == "spherical":
-            # sig_acc (K,) = Σ r ||x-mu||^2  ->  var = sig / (D * Nk)
-            var = sig_stat / (D * Nk_safe)
+            # sig_acc (K,) = Σ r ||x-mu_in||^2
+            shift = ((means - mu_in) ** 2).sum(1)            # (K,)
+            var = (sig_stat - Nk_safe * shift) / (D * Nk_safe)
             self._covariances_t = var.clamp_min(0.0) + self.reg_covar
         elif self.covariance_type == "diag":
-            # sig_acc (K, D) = Σ r (x-mu)^2 (per-dim)  ->  var = sig / Nk
-            var = sig_stat / Nk_safe[:, None]
+            # sig_acc (K, D) = Σ r (x-mu_in)^2 (per-dim)
+            shift = (means - mu_in) ** 2                     # (K, D)
+            var = (sig_stat - Nk_safe[:, None] * shift) / Nk_safe[:, None]
             self._covariances_t = var.clamp_min(0.0) + self.reg_covar
         else:
             # full: sig_outer (K, D, D) = Σ r x x^T  ->  Σ = sig/Nk - mu mu^T
@@ -342,7 +350,7 @@ class FlashGaussianMixture(DensityMixin, BaseEstimator):
             # logZ is natural-log p(x_i); mean is the per-sample avg log-likelihood.
             prev = lower_bound
             lower_bound = float(logZ.mean().item())
-            self._mstep(X_t, Nk, mu_acc, sig_stat)
+            self._mstep(X_t, Nk, mu_acc, sig_stat, params["mu"])
             if self.verbose:
                 print(f"  [init] iter {n_iter:3d}  avg log-likelihood = {lower_bound:.6f}")
             if abs(lower_bound - prev) < self.tol:
